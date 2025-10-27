@@ -4,7 +4,7 @@ resource "aws_lambda_function" "webhook_handler" {
   role             = aws_iam_role.lambda_role.arn
   handler          = "trigger.lambda_handler"
   source_code_hash = data.archive_file.lambda_zip.output_base64sha256
-  runtime          = "python3.11"
+  runtime          = "python3.12"
   timeout          = 30
   memory_size      = 256
 

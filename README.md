@@ -1,8 +1,4 @@
-# Snyk CI/CD Test Project
-
-> 🔒 **SECURITY NOTICE**: This is a **vulnerable demo application** for security testing.  
-> **ALL SECRETS AND API KEYS ARE DUMMY/FAKE VALUES** - They have no actual functionality.  
-> This project demonstrates Snyk security scanning with Backlog Git webhooks.
+# Snyk Backlog Git CI/CD Test Project
 
 このプロジェクトは、**Backlog Git + Snyk自動スキャン**のテスト用に作成された**意図的に脆弱性を含む**アプリケーションです。
 
@@ -15,7 +11,7 @@ Backlog Git (push)
   ↓ Webhook (IP制限: Backlog公式IPのみ)
 API Gateway (POST /webhook)
   ↓ IP検証（リソースポリシー）
-Lambda (Python 3.11)
+Lambda (Python 3.12)
   ↓ ペイロード解析 + CodeBuild起動
 CodeBuild (BUILD_GENERAL1_MEDIUM)
   ├─ git clone via SSH (Backlog Git)
@@ -184,7 +180,7 @@ Backlog Gitにプッシュすると、自動的にSnykスキャンが実行さ�
   - 依存関係の脆弱性スキャン (`snyk test`)
   - Snyk Web UIへの結果送信 (`snyk monitor`)
   - コードの脆弱性スキャン (`snyk code test`)
-- **結果**: 
+- **結果**:
   - CloudWatch Logsにスキャン結果を保存
   - Snyk Web UIで結果を確認可能（Projects画面）
 
@@ -245,29 +241,19 @@ aws logs tail /aws/apigateway/YOUR_PROJECT_NAME-webhook-api --follow
 | リソース | 仕様 | 用途 |
 |---------|------|------|
 | **API Gateway** | REST API v1 | Webhook受信（IP制限付き） |
-| **Lambda** | Python 3.11, 256MB | CodeBuild起動 |
+| **Lambda** | Python 3.12, 256MB | CodeBuild起動 |
 | **CodeBuild** | BUILD_GENERAL1_MEDIUM | Snykスキャン実行 |
 | **Parameter Store** | SecureString | トークン/SSH鍵保存（KMS暗号化） |
 | **CloudWatch Logs** | 7日保持 | ログ保存 |
 | **CloudWatch Alarms** | Lambda/CodeBuild | 失敗アラート |
 | **IAM** | 最小権限 | アクセス制御 |
 
-### コスト見積もり
-
-月間100回プッシュの場合：
-- API Gateway: $0.00035 (1,000リクエスト = $3.50)
-- Lambda: $0.00001 (無料枠内)
-- CodeBuild: $0.50 (BUILD_GENERAL1_MEDIUMで約5分/回)
-- その他: 無料枠内
-
-**合計: 約$0.50-1/月**
 
 ### セキュリティ対策
 
 | 対策 | 実装方法 | 備考 |
 |------|---------|------|
 | ✅ **IP制限** | API Gatewayリソースポリシー | Backlog公式15個のIPのみ許可 |
-| ⚠️ **署名検証** | 未実装 | Backlogは署名機能を提供していない |
 | ✅ **認証情報保護** | Parameter Store SecureString | KMS暗号化 |
 | ✅ **最小権限** | IAM Roles/Policies | リソース単位で制限 |
 | ✅ **SSH認証** | Git clone via SSH | HTTPS + API keyより安全 |
