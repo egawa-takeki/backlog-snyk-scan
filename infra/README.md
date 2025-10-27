@@ -8,7 +8,7 @@
 Backlog Git (push)
   ↓ Webhook
 API Gateway (POST /webhook)
-  ↓ (29秒以内に即座にレスポンス)
+  ↓
 Lambda (CodeBuild起動)
   ↓
 CodeBuild (タイムアウトなし)
@@ -91,30 +91,16 @@ aws ssm put-parameter \
   --overwrite
 ```
 
-### 6. Backlog Webhookシークレットの設定
-
-```bash
-# 任意の強力なシークレット文字列を生成して設定
-aws ssm put-parameter \
-  --name "/snyk-cicd-test/backlog-webhook-secret" \
-  --value "$(openssl rand -hex 32)" \
-  --type SecureString \
-  --overwrite
-```
-
-### 7. Webhook URLの確認
+### 6. Webhook URLの確認
 
 ```bash
 terraform output webhook_url
 ```
 
-### 8. Backlogでの設定
+### 7. Backlogでの設定
 
-1. Backlogプロジェクト設定 → Webhook
+1. Backlogプロジェクト設定 → Gitリポジトリ設定 → Webhook
 2. Webhook URLを追加（terraform outputで取得したURL）
-3. HTTPメソッド: POST
-4. 署名シークレット: Parameter Storeに設定した値と同じ
-5. イベント: Pushイベントを選択
 
 ## 作成されるAWSリソース
 
@@ -125,18 +111,7 @@ terraform output webhook_url
 - **CodeBuild** - Snykスキャン実行環境
 - **SSM Parameter Store** - Snyk APIトークン、Webhookシークレット（SecureString）
 - **CloudWatch Logs** - API Gateway、Lambda、CodeBuildのログ
-- **CloudWatch Alarms** - Lambda/CodeBuildの失敗アラート
 - **IAM Roles/Policies** - 最小権限の原則
-
-### コスト見積もり（月間）
-
-- API Gateway: 月100リクエスト → 無料枠内
-- Lambda: 月100実行、各5秒 → 無料枠内
-- CodeBuild: 月100ビルド、各5分 → 約$0.50
-- Parameter Store: 無料
-- CloudWatch Logs: 1GB以下 → 無料枠内
-
-**合計: 月$1以下**
 
 ## セキュリティ対策
 
@@ -150,7 +125,7 @@ terraform output webhook_url
 
 ### IP制限の仕組み
 
-API Gatewayのリソースポリシーで、Backlog公式IPアドレス（36個）からのアクセスのみを許可しています。
+API Gatewayのリソースポリシーで、Backlog公式IPアドレスからのアクセスのみを許可しています。
 これにより、Lambda関数が実行される前にIP制限が適用され、不正なアクセスをブロックします。
 
 ## トラブルシューティング
@@ -178,11 +153,3 @@ aws codebuild start-build --project-name snyk-cicd-test-snyk-scan
 ```bash
 terraform destroy
 ```
-
-## 注意事項
-
-- AWSクレデンシャルは環境変数またはAWS CLIの設定を使用
-- `terraform.tfvars`はGitにコミットしない
-- Parameter Storeの値は手動で設定が必要
-- Snyk APIトークンは定期的にローテーション推奨
-
