@@ -1,0 +1,108 @@
+version: 0.2
+
+env:
+  parameter-store:
+    SNYK_TOKEN: /snyk-cicd-test/snyk-api-token
+    BACKLOG_GIT_SSH_KEY: /snyk-cicd-test/backlog-git-ssh-key
+  variables:
+    APP_DIR: "app"
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 18
+    commands:
+      - echo "Installing dependencies..."
+      - npm install -g snyk
+      - npm install -g snyk-to-html
+
+  pre_build:
+    commands:
+      - echo "Setting up SSH for Git..."
+      - |
+        mkdir -p ~/.ssh
+        chmod 700 ~/.ssh
+        echo "$BACKLOG_GIT_SSH_KEY" > ~/.ssh/id_rsa
+        chmod 600 ~/.ssh/id_rsa
+
+        BACKLOG_HOST=$(echo $GIT_REPO_URL | sed -n 's/^git@\([^:]*\):.*$/\1/p')
+        if [ -n "$BACKLOG_HOST" ]; then
+          echo "Adding $BACKLOG_HOST to known_hosts..."
+          ssh-keyscan -t rsa $BACKLOG_HOST >> ~/.ssh/known_hosts 2>/dev/null || true
+        fi
+
+        cat > ~/.ssh/config << EOF
+        Host *.backlog.jp
+          IdentityFile ~/.ssh/id_rsa
+          StrictHostKeyChecking no
+          UserKnownHostsFile=/dev/null
+        EOF
+        chmod 600 ~/.ssh/config
+
+      - echo "Cloning repository..."
+      - |
+        if [ -n "$GIT_REPO_URL" ]; then
+          echo "Cloning from Backlog Git (SSH)..."
+          git clone $GIT_REPO_URL repo
+          cd repo
+        else
+          echo "No GIT_REPO_URL provided, using current directory"
+        fi
+      - echo "Authenticating with Snyk..."
+      - snyk auth $SNYK_TOKEN
+
+  build:
+    commands:
+      - echo "Starting Snyk security scan..."
+      - cd $APP_DIR
+      - echo "Installing application dependencies..."
+      - npm install
+
+      - echo "=== Snyk Open Source Scan (Dependencies) ==="
+      - |
+        snyk test --json > snyk-opensource-report.json || true
+        snyk test || echo "Vulnerabilities found in dependencies"
+
+      - echo "=== Sending results to Snyk Web UI ==="
+      - |
+        snyk monitor \
+          --project-name="${APP_DIR}" \
+          --org="${SNYK_ORG:-default}" \
+          --target-reference="$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown')" \
+          || echo "Failed to send dependency scan to Snyk"
+
+      - echo "=== Snyk Code Scan (SAST) ==="
+      - |
+        snyk code test --json > snyk-code-report.json || true
+        snyk code test || echo "Code vulnerabilities found"
+
+      - echo "=== Generating HTML Reports ==="
+      - snyk-to-html -i snyk-opensource-report.json -o snyk-opensource-report.html || true
+      - snyk-to-html -i snyk-code-report.json -o snyk-code-report.html || true
+
+  post_build:
+    commands:
+      - echo "Scan completed!"
+      - |
+        if [ -f snyk-opensource-report.json ]; then
+          echo "Open Source vulnerabilities summary:"
+          cat snyk-opensource-report.json | grep -o '"severity":"[^"]*"' | sort | uniq -c || true
+        fi
+      - |
+        if [ -f snyk-code-report.json ]; then
+          echo "Code vulnerabilities summary:"
+          cat snyk-code-report.json | grep -o '"severity":"[^"]*"' | sort | uniq -c || true
+        fi
+
+artifacts:
+  files:
+    - "**/*"
+  base-directory: $APP_DIR
+  name: snyk-scan-results
+
+reports:
+  snyk-reports:
+    files:
+      - "snyk-opensource-report.json"
+      - "snyk-code-report.json"
+    base-directory: $APP_DIR

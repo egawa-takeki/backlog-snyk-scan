@@ -1,0 +1,25 @@
+# AWS Configuration
+aws_region = "us-east-1"
+
+# Project Configuration
+project_name = "backlog-snyk-cicd"
+environment  = "dev"
+
+# Git Configuration (SSH format)
+git_repo_url = "git@your-backlog-space.backlog.jp:/YOUR_PROJECT_KEY/your-repo-name.git"
+
+# Snyk Configuration
+snyk_org_id = "your-snyk-org-id"  # Found in Snyk Web UI: Settings -> General
+
+# CloudWatch Logs Configuration
+log_retention_days = 7
+
+# Note: Sensitive credentials are managed in SSM Parameter Store
+# Update them after terraform apply:
+#
+# 1. Snyk API Token:
+# aws ssm put-parameter --name "/snyk-cicd-test/snyk-api-token" --value "YOUR_SNYK_TOKEN" --type SecureString --overwrite
+#
+# 2. Backlog Git SSH Private Key (for cloning private repository):
+# aws ssm put-parameter --name "/snyk-cicd-test/backlog-git-ssh-key" --value "$(cat ~/.ssh/id_rsa_backlog)" --type SecureString --overwrite
+
