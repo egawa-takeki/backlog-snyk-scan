@@ -12,20 +12,31 @@
 
 ```
 Backlog Git (push)
-  ↓ Webhook
+  ↓ Webhook (IP制限: Backlog公式IPのみ)
 API Gateway (POST /webhook)
-  ↓ (29秒以内に即座にレスポンス)
-Lambda (Webhook署名検証 + CodeBuild起動)
-  ↓
-CodeBuild (タイムアウトなし)
-  ├─ git clone (Backlog Git)
+  ↓ IP検証（リソースポリシー）
+Lambda (Python 3.11)
+  ↓ ペイロード解析 + CodeBuild起動
+CodeBuild (BUILD_GENERAL1_MEDIUM)
+  ├─ git clone via SSH (Backlog Git)
   ├─ cd app/
   ├─ npm install
   ├─ snyk test (依存関係スキャン)
+  ├─ snyk monitor (結果をSnyk Web UIに送信)
   └─ snyk code test (コードスキャン)
   ↓
-CloudWatch Logs (スキャン結果保存)
+CloudWatch Logs + Snyk Web UI
 ```
+
+### セキュリティ設計
+
+**認証方式**:
+- ✅ **API Gateway IP制限**: Backlog公式IP（15個）のみ許可
+- ⚠️ **Webhook署名検証**: Backlogは署名機能を提供していないため未実装
+
+**制限事項**:
+- Backlogの公式IPレンジからの不正リクエストは完全には防げません
+- より高いセキュリティが必要な場合は、VPCエンドポイントやWAFの追加を推奨
 
 ## プロジェクト構成
 
@@ -40,7 +51,8 @@ snyk-cicd-test/
 │   └── node_modules/
 │
 └── infra/                      # インフラストラクチャコード（Terraform）
-    ├── api-gateway.tf          # Webhook受信エンドポイント
+    ├── provider.tf             # Terraformプロバイダー設定
+    ├── api-gateway.tf          # Webhook受信エンドポイント（IP制限付き）
     ├── lambda.tf               # CodeBuild起動用Lambda
     ├── codebuild.tf            # Snykスキャン実行
     ├── iam.tf                  # IAM権限設定
@@ -121,30 +133,31 @@ terraform init
 
 # 変数ファイル作成
 cp terraform.tfvars.example terraform.tfvars
-# terraform.tfvars を編集（git_repo_urlを設定）
+# terraform.tfvars を編集:
+#   - aws_region: デプロイ先リージョン
+#   - project_name: プロジェクト名
+#   - git_repo_url: Backlog GitのSSH URL
+#   - snyk_org_id: Snyk組織ID（Web UIから取得）
 
 # インフラ作成
 terraform apply
 
 # Snyk APIトークンを設定
+# Snyk Web UI → Settings → General → Service accounts から取得
 aws ssm put-parameter \
-  --name "/snyk-cicd-test/snyk-api-token" \
+  --name "/YOUR_PROJECT_NAME/snyk-api-token" \
   --value "YOUR_SNYK_TOKEN" \
   --type SecureString \
   --overwrite
 
-# Backlog Git SSH秘密鍵を設定（プライベートリポジトリの場合）
+# Backlog Git SSH秘密鍵を設定
 # 事前にSSH鍵ペアを生成し、公開鍵をBacklogに登録しておく
-aws ssm put-parameter \
-  --name "/snyk-cicd-test/backlog-git-ssh-key" \
-  --value "$(cat ~/.ssh/id_rsa_backlog)" \
-  --type SecureString \
-  --overwrite
+ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa_backlog -N ""
+# 公開鍵をBacklog → 個人設定 → 公開鍵 に登録
 
-# Webhook シークレットを設定
 aws ssm put-parameter \
-  --name "/snyk-cicd-test/backlog-webhook-secret" \
-  --value "$(openssl rand -hex 32)" \
+  --name "/YOUR_PROJECT_NAME/backlog-git-ssh-key" \
+  --value "$(cat ~/.ssh/id_rsa_backlog)" \
   --type SecureString \
   --overwrite
 
@@ -154,11 +167,11 @@ terraform output webhook_url
 
 ### 3. Backlogでの設定
 
-1. Backlogプロジェクト設定 → Webhook
+1. Backlogプロジェクト設定 → Git → Webhook
 2. Webhook URLを追加（terraform outputで取得したURL）
 3. HTTPメソッド: POST
-4. 署名シークレット: Parameter Storeに設定した値
-5. イベント: Pushイベントを選択
+4. イベント: Pushイベントを選択
+5. 保存
 
 ## Snykスキャン
 
@@ -169,8 +182,11 @@ Backlog Gitにプッシュすると、自動的にSnykスキャンが実行さ�
 - **対象**: `app/` ディレクトリのみ
 - **スキャン内容**:
   - 依存関係の脆弱性スキャン (`snyk test`)
+  - Snyk Web UIへの結果送信 (`snyk monitor`)
   - コードの脆弱性スキャン (`snyk code test`)
-- **結果**: CloudWatch Logsに保存
+- **結果**: 
+  - CloudWatch Logsにスキャン結果を保存
+  - Snyk Web UIで結果を確認可能（Projects画面）
 
 ### 手動スキャン
 
@@ -184,17 +200,21 @@ snyk code test            # コードスキャン
 ### CodeBuildの手動実行
 
 ```bash
-aws codebuild start-build --project-name snyk-cicd-test-snyk-scan
+# プロジェクト名はterraform.tfvarsのproject_nameで決まります
+aws codebuild start-build --project-name YOUR_PROJECT_NAME-snyk-scan
 ```
 
 ### ログの確認
 
 ```bash
 # Lambda実行ログ
-aws logs tail /aws/lambda/snyk-cicd-test-webhook-handler --follow
+aws logs tail /aws/lambda/YOUR_PROJECT_NAME-webhook-handler --follow
 
 # CodeBuild実行ログ
-aws logs tail /aws/codebuild/snyk-cicd-test-snyk-scan --follow
+aws logs tail /aws/codebuild/YOUR_PROJECT_NAME-snyk-scan --follow
+
+# API Gateway実行ログ
+aws logs tail /aws/apigateway/YOUR_PROJECT_NAME-webhook-api --follow
 ```
 
 ## 脆弱なエンドポイント一覧
@@ -222,45 +242,105 @@ aws logs tail /aws/codebuild/snyk-cicd-test-snyk-scan --follow
 
 ### サーバーレス構成（VPC不要）
 
-- **API Gateway (REST API)** - Webhook受信（IP制限付き）
-- **Lambda (Python 3.11)** - CodeBuild起動
-- **CodeBuild** - Snykスキャン実行
-- **SSM Parameter Store** - SecureStringでトークン保存
-- **CloudWatch Logs** - ログ保存
-- **CloudWatch Alarms** - 失敗アラート
-- **IAM Roles/Policies** - 最小権限
+| リソース | 仕様 | 用途 |
+|---------|------|------|
+| **API Gateway** | REST API v1 | Webhook受信（IP制限付き） |
+| **Lambda** | Python 3.11, 256MB | CodeBuild起動 |
+| **CodeBuild** | BUILD_GENERAL1_MEDIUM | Snykスキャン実行 |
+| **Parameter Store** | SecureString | トークン/SSH鍵保存（KMS暗号化） |
+| **CloudWatch Logs** | 7日保持 | ログ保存 |
+| **CloudWatch Alarms** | Lambda/CodeBuild | 失敗アラート |
+| **IAM** | 最小権限 | アクセス制御 |
 
 ### コスト見積もり
 
-- 月$1以下（無料枠内で大部分カバー）
+月間100回プッシュの場合：
+- API Gateway: $0.00035 (1,000リクエスト = $3.50)
+- Lambda: $0.00001 (無料枠内)
+- CodeBuild: $0.50 (BUILD_GENERAL1_MEDIUMで約5分/回)
+- その他: 無料枠内
+
+**合計: 約$0.50-1/月**
 
 ### セキュリティ対策
 
-✅ **API Gateway IP制限**（Backlog公式36個のIPのみ許可）
-✅ **Webhook署名検証**（必須化）
-✅ **Parameter Store SecureString**（KMS暗号化）
-✅ **IAM最小権限**
-✅ **VPC不要のサーバーレス構成**
+| 対策 | 実装方法 | 備考 |
+|------|---------|------|
+| ✅ **IP制限** | API Gatewayリソースポリシー | Backlog公式15個のIPのみ許可 |
+| ⚠️ **署名検証** | 未実装 | Backlogは署名機能を提供していない |
+| ✅ **認証情報保護** | Parameter Store SecureString | KMS暗号化 |
+| ✅ **最小権限** | IAM Roles/Policies | リソース単位で制限 |
+| ✅ **SSH認証** | Git clone via SSH | HTTPS + API keyより安全 |
+| ✅ **VPCレス** | サーバーレス構成 | 攻撃面を最小化 |
 
-IP制限はAPI Gatewayのリソースポリシーで実施されるため、Lambda実行前にブロックされます。
+**注意**: IP制限はAPI Gateway層で実施されるため、Lambda実行前にブロックされます。
 
 ## トラブルシューティング
 
-### Webhook が動作しない
+### Webhook が動作しない（403 Forbidden）
 
-1. Lambda実行ログを確認
-2. Backlogの署名シークレットとParameter Storeの値が一致しているか確認
-3. API Gateway URLが正しいか確認
+**原因**: IP制限により、許可されていないIPからのアクセスがブロックされています。
+
+**確認方法**:
+```bash
+# 現在のIPを確認
+curl https://checkip.amazonaws.com
+
+# API Gateway実行ログを確認
+aws logs tail /aws/apigateway/YOUR_PROJECT_NAME-webhook-api --follow
+```
+
+**解決方法**:
+- Backlog公式IPからのリクエストのみが許可されます
+- テスト用に一時的にIPを追加する場合は `infra/api-gateway.tf` を編集
 
 ### CodeBuild が失敗する
 
-1. Snyk APIトークンが正しく設定されているか確認
-2. git_repo_url が正しいか確認
-3. CodeBuildログを確認
+**1. Git clone エラー**:
+```bash
+# SSH鍵が正しく設定されているか確認
+aws ssm get-parameter --name "/YOUR_PROJECT_NAME/backlog-git-ssh-key" --with-decryption
+
+# Backlogに公開鍵が登録されているか確認
+```
+
+**2. Snyk認証エラー**:
+```bash
+# Snyk APIトークンが正しく設定されているか確認
+aws ssm get-parameter --name "/YOUR_PROJECT_NAME/snyk-api-token" --with-decryption
+```
+
+**3. CodeBuildログを確認**:
+```bash
+aws logs tail /aws/codebuild/YOUR_PROJECT_NAME-snyk-scan --follow
+```
+
+### CodeBuild がQUEUEDで止まる
+
+**原因**: リージョンの`BUILD_GENERAL1_MEDIUM`容量不足
+
+**解決方法**:
+- 数分待つ
+- または `infra/codebuild.tf` で `compute_type = "BUILD_GENERAL1_LARGE"` に変更
 
 ### Snykスキャンで脆弱性が検出されない
 
-このプロジェクトは意図的に脆弱性を含んでいます。正常に動作していれば17個以上の脆弱性が検出されます。
+このプロジェクトは意図的に脆弱性を含んでいます。正常に動作していれば**17種類以上のコード脆弱性**と**8個の依存関係脆弱性**が検出されます。
+
+### Terraform apply エラー
+
+**MFA/認証エラー**:
+```bash
+# AWS認証状態を確認
+aws sts get-caller-identity
+```
+
+**State lock エラー**:
+```bash
+# ロックファイルを削除
+cd infra
+rm -f .terraform.tfstate.lock.info
+```
 
 ## クリーンアップ
 
