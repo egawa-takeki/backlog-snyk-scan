@@ -113,13 +113,13 @@ terraform output webhook_url
 
 ## セキュリティ対策
 
-✅ **API Gateway IP制限** - Backlog公式IPアドレスからのみアクセス許可（リソースポリシー）
-✅ **Webhook署名検証（必須）** - Lambda内でBacklogの署名を検証
-✅ **SecureString** - Parameter StoreでKMS暗号化
-✅ **IAM最小権限** - 必要最小限の権限のみ付与
-✅ **API Gatewayタイムアウト対応** - Lambda即座完了
-✅ **VPC不要** - 全てサーバーレスで構成
-✅ **ログ監視** - CloudWatch Alarmsで異常検知
+- ✅ **API Gateway IP制限** - Backlog公式IPアドレスからのみアクセス許可（リソースポリシー）
+- ✅ **Webhook署名検証（必須）** - Lambda内でBacklogの署名を検証
+- ✅ **SecureString** - Parameter StoreでKMS暗号化
+- ✅ **IAM最小権限** - 必要最小限の権限のみ付与
+- ✅ **API Gatewayタイムアウト対応** - Lambda即座完了
+- ✅ **VPC不要** - 全てサーバーレスで構成
+- ✅ **ログ監視** - CloudWatch Alarmsで異常検知
 
 ### IP制限の仕組み
 
