@@ -23,6 +23,26 @@ output "snyk_token_parameter_name" {
   value       = aws_ssm_parameter.snyk_api_token.name
 }
 
+output "sns_topic_arn" {
+  description = "SNS Topic ARN for Snyk notifications"
+  value       = aws_sns_topic.snyk_notifications.arn
+}
+
+output "s3_bucket_name" {
+  description = "S3 bucket for CodeBuild artifacts"
+  value       = aws_s3_bucket.codebuild_artifacts.bucket
+}
+
+output "notification_lambda_function_name" {
+  description = "Notification handler Lambda function name"
+  value       = aws_lambda_function.notification_handler.function_name
+}
+
+output "eventbridge_rule_name" {
+  description = "EventBridge rule name for CodeBuild state changes"
+  value       = aws_cloudwatch_event_rule.codebuild_state_change.name
+}
+
 output "setup_instructions" {
   description = "Setup instructions"
   value       = <<-EOT
@@ -36,6 +56,29 @@ output "setup_instructions" {
        URL: ${aws_api_gateway_stage.webhook.invoke_url}/webhook
        Method: POST
        Event: Push
+
+    4. Configure Amazon Q Developer for Slack notifications:
+       a. Open Amazon Q Developer console: https://console.aws.amazon.com/chatbot/
+       b. Click "Configure new client" → Select "Slack"
+       c. Authorize your Slack workspace
+       d. Create a channel configuration:
+          - Channel name: Select your Slack channel
+          - IAM Role: Create a new role or use existing (ReadOnlyAccess recommended)
+          - SNS Topics: Add ${aws_sns_topic.snyk_notifications.arn}
+          - Region: ${var.aws_region}
+       e. Save the configuration
+       f. Test by running: aws codebuild start-build --project-name ${aws_codebuild_project.snyk_scan.name}
   EOT
+}
+
+output "amazon_q_developer_setup_details" {
+  description = "Detailed Amazon Q Developer setup information"
+  value = {
+    console_url          = "https://console.aws.amazon.com/chatbot/"
+    sns_topic_arn        = aws_sns_topic.snyk_notifications.arn
+    region               = var.aws_region
+    recommended_iam_role = "ReadOnlyAccess"
+    test_command         = "aws codebuild start-build --project-name ${aws_codebuild_project.snyk_scan.name}"
+  }
 }
 

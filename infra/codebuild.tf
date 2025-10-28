@@ -5,7 +5,13 @@ resource "aws_codebuild_project" "snyk_scan" {
   build_timeout = 60
 
   artifacts {
-    type = "NO_ARTIFACTS"
+    type                   = "S3"
+    location               = aws_s3_bucket.codebuild_artifacts.bucket
+    path                   = ""
+    namespace_type         = "BUILD_ID"
+    name                   = "snyk-scan-reports.zip"
+    packaging              = "ZIP"
+    override_artifact_name = false
   }
 
   environment {

@@ -20,8 +20,20 @@ CodeBuild (BUILD_GENERAL1_MEDIUM)
   ├─ snyk test (依存関係スキャン)
   ├─ snyk monitor (結果をSnyk Web UIに送信)
   └─ snyk code test (コードスキャン)
+  ↓ JSONレポート生成
+S3 Bucket (アーティファクト保存)
+  ↓ (完了時)
+EventBridge Rule
+  ↓ CodeBuild State Change
+Lambda (Notification Handler)
+  ↓ S3からJSONレポート取得・解析
+SNS Topic
   ↓
-CloudWatch Logs + Snyk Web UI
+Amazon Q Developer (旧AWS Chatbot)
+  ↓
+Slack Channel (簡易サマリー通知)
+
+詳細結果: CloudWatch Logs + Snyk Web UI + S3アーティファクト
 ```
 
 ### セキュリティ設計
@@ -49,16 +61,19 @@ snyk-cicd-test/
 └── infra/                      # インフラストラクチャコード（Terraform）
     ├── provider.tf             # Terraformプロバイダー設定
     ├── api-gateway.tf          # Webhook受信エンドポイント（IP制限付き）
-    ├── lambda.tf               # CodeBuild起動用Lambda
+    ├── lambda.tf               # Lambda関数（Webhook + 通知）
     ├── codebuild.tf            # Snykスキャン実行
     ├── iam.tf                  # IAM権限設定
     ├── ssm-parameters.tf       # Parameter Store (SecureString)
     ├── cloudwatch.tf           # ログ・アラート
+    ├── eventbridge.tf          # CodeBuild完了イベント処理
+    ├── sns.tf                  # Slack通知用SNSトピック
     ├── variables.tf            # 変数定義
     ├── outputs.tf              # アウトプット定義
     ├── terraform.tfvars.example
     ├── lambda/
-    │   └── trigger.py          # Lambda関数コード
+    │   ├── trigger.py          # Webhook処理Lambda
+    │   └── notification_handler.py  # 通知処理Lambda
     ├── buildspec.yml           # CodeBuild実行定義
     └── README.md               # インフラドキュメント
 ```
@@ -169,6 +184,80 @@ terraform output webhook_url
 4. イベント: Pushイベントを選択
 5. 保存
 
+### 4. Amazon Q Developer (Slack通知) の設定
+
+Snykスキャン結果の簡易サマリーをSlackで受け取るために、Amazon Q Developerを設定します。
+
+```bash
+# SNSトピックARNを確認
+terraform output sns_topic_arn
+```
+
+**手動設定手順**:
+
+1. **Amazon Q Developerコンソールを開く**
+   - URL: https://console.aws.amazon.com/chatbot/
+
+2. **Slackワークスペースを接続**
+   - 「Configure new client」をクリック
+   - 「Slack」を選択
+   - Slackワークスペースで認証
+
+3. **チャンネル設定を作成**
+   - 「Configure new channel」をクリック
+   - 設定項目:
+     * **Configuration name**: `snyk-cicd-notifications`
+     * **Slack channel**: 通知を受け取りたいチャンネルを選択
+     * **IAM role**: 新規作成または既存のReadOnlyAccessロールを使用
+     * **Channel guardrails**: デフォルトのまま
+     * **SNS topics**: 上記で確認したSNSトピックARNを追加
+     * **Region**: デプロイしたリージョン (例: ap-northeast-1)
+
+4. **設定を保存**
+
+5. **テスト実行**
+   ```bash
+   # CodeBuildを手動実行してテスト
+   aws codebuild start-build --project-name YOUR_PROJECT_NAME-snyk-scan
+   ```
+
+6. **Slackで通知を確認**
+   - ビルド完了後、Slackチャンネルに通知が届きます
+   - 通知には以下が含まれます:
+     * 📦 依存関係スキャン結果（重要度別カウント）
+     * 💻 コードスキャン結果（重要度別カウント）
+     * 🔗 CloudWatch LogsとCodeBuildへのリンク
+
+**通知フォーマット例**:
+```
+🔍 Snykセキュリティスキャン 完了
+
+プロジェクト: snyk-cicd-test-snyk-scan
+ビルドID: 12345678-abcd-1234-efgh-123456789012
+
+📦 依存関係スキャン結果:
+  🔴 Critical: 3件
+  🟠 High: 5件
+  🟡 Medium: 12件
+  🟢 Low: 8件
+  📊 合計: 28件
+
+💻 コードスキャン結果:
+  🟠 High: 7件
+  🟡 Medium: 10件
+  🟢 Low: 15件
+  📊 合計: 32件
+
+Next Steps:
+• CodeBuildで詳細を確認
+• CloudWatch Logsで完全なログを表示
+• Snyk Web UIで詳細な脆弱性情報を確認してください
+
+Tags: Snyk | Security | snyk-cicd-test-snyk-scan | Success | High
+
+📬 Custom notification delivered by Amazon Q Developer in chat applications.
+```
+
 ## Snykスキャン
 
 ### 自動スキャン（Backlog Webhook連携）
@@ -241,8 +330,13 @@ aws logs tail /aws/apigateway/YOUR_PROJECT_NAME-webhook-api --follow
 | リソース | 仕様 | 用途 |
 |---------|------|------|
 | **API Gateway** | REST API v1 | Webhook受信（IP制限付き） |
-| **Lambda** | Python 3.12, 256MB | CodeBuild起動 |
+| **Lambda (Webhook)** | Python 3.12, 256MB | CodeBuild起動 |
+| **Lambda (Notification)** | Python 3.12, 256MB, 60s timeout | S3からレポート取得・解析・通知 |
 | **CodeBuild** | BUILD_GENERAL1_MEDIUM | Snykスキャン実行 |
+| **S3 Bucket** | バージョニング有効、30日保持 | スキャンレポート保存（JSON） |
+| **EventBridge** | CodeBuild State Change | ビルド完了イベント検知 |
+| **SNS Topic** | Standard | Slack通知配信 |
+| **Amazon Q Developer** | Slack統合 | カスタム通知表示 |
 | **Parameter Store** | SecureString | トークン/SSH鍵保存（KMS暗号化） |
 | **CloudWatch Logs** | 7日保持 | ログ保存 |
 | **CloudWatch Alarms** | Lambda/CodeBuild | 失敗アラート |

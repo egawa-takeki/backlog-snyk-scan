@@ -156,3 +156,120 @@ resource "aws_iam_role_policy" "codebuild_reports" {
     ]
   })
 }
+
+resource "aws_iam_role_policy" "codebuild_s3" {
+  name = "${var.project_name}-codebuild-s3-policy"
+  role = aws_iam_role.codebuild_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:PutObject",
+          "s3:GetObject",
+          "s3:GetObjectVersion"
+        ]
+        Resource = "${aws_s3_bucket.codebuild_artifacts.arn}/*"
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:ListBucket"
+        ]
+        Resource = aws_s3_bucket.codebuild_artifacts.arn
+      }
+    ]
+  })
+}
+
+# IAM Role for Notification Handler Lambda
+resource "aws_iam_role" "notification_lambda_role" {
+  name = "${var.project_name}-notification-lambda-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = "sts:AssumeRole"
+        Effect = "Allow"
+        Principal = {
+          Service = "lambda.amazonaws.com"
+        }
+      }
+    ]
+  })
+
+  tags = {
+    Name        = "${var.project_name}-notification-lambda-role"
+    Environment = var.environment
+  }
+}
+
+# CloudWatch Logs permissions for Notification Lambda
+resource "aws_iam_role_policy" "notification_lambda_logs" {
+  name = "${var.project_name}-notification-lambda-logs-policy"
+  role = aws_iam_role.notification_lambda_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ]
+        Resource = "arn:aws:logs:${var.aws_region}:*:log-group:/aws/lambda/${var.project_name}-notification-handler:*"
+      }
+    ]
+  })
+}
+
+# S3 permissions for reading Snyk scan reports
+resource "aws_iam_role_policy" "notification_lambda_s3" {
+  name = "${var.project_name}-notification-lambda-s3-policy"
+  role = aws_iam_role.notification_lambda_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:GetObject",
+          "s3:GetObjectVersion"
+        ]
+        Resource = "${aws_s3_bucket.codebuild_artifacts.arn}/*"
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:ListBucket"
+        ]
+        Resource = aws_s3_bucket.codebuild_artifacts.arn
+      }
+    ]
+  })
+}
+
+# SNS publish permissions for Notification Lambda
+resource "aws_iam_role_policy" "notification_lambda_sns" {
+  name = "${var.project_name}-notification-lambda-sns-policy"
+  role = aws_iam_role.notification_lambda_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "sns:Publish"
+        ]
+        Resource = aws_sns_topic.snyk_notifications.arn
+      }
+    ]
+  })
+}
