@@ -58,6 +58,12 @@ phases:
       - echo "Installing application dependencies..."
       - npm install
 
+      - echo "=== Setting up repository information ==="
+      - |
+        REPO_URL=$(git config --get remote.origin.url 2>/dev/null || echo "")
+        export REPO_PATH=$(echo "$REPO_URL" | sed -n 's|^.*:\(/.*\)\.git$|\1|p' | sed 's|^/||' || echo "${APP_DIR}")
+        echo "Repository path: ${REPO_PATH}"
+
       - echo "=== Snyk Open Source Scan (Dependencies) ==="
       - |
         snyk test --json > snyk-opensource-report.json || true
@@ -68,6 +74,7 @@ phases:
         snyk monitor \
           --project-name="${APP_DIR}" \
           --org="${SNYK_ORG:-default}" \
+          --remote-repo-url="${REPO_PATH}/oss" \
           --target-reference="$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown')" \
           || echo "Failed to send dependency scan to Snyk"
 
@@ -76,6 +83,15 @@ phases:
         snyk code test --json > snyk-code-report.json || true
         snyk code test || echo "Code vulnerabilities found"
 
+      - echo "=== Sending Code results to Snyk Web UI ==="
+      - |
+        snyk code test --report \
+          --org="${SNYK_ORG:-default}" \
+          --project-name="${REPO_PATH}/code" \
+          --target-name="${REPO_PATH}/code" \
+          --target-reference="$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown')" \
+          || echo "Failed to send code scan to Snyk"
+
       - echo "=== Generating HTML Reports ==="
       - snyk-to-html -i snyk-opensource-report.json -o snyk-opensource-report.html || true
       - snyk-to-html -i snyk-code-report.json -o snyk-code-report.html || true
@@ -83,6 +99,8 @@ phases:
   post_build:
     commands:
       - echo "Scan completed!"
+      - echo "Current directory:" && pwd
+      - echo "Listing JSON files:" && find $CODEBUILD_SRC_DIR -name "*.json" -type f
       - |
         if [ -f snyk-opensource-report.json ]; then
           echo "Open Source vulnerabilities summary:"
@@ -96,13 +114,10 @@ phases:
 
 artifacts:
   files:
-    - "**/*"
-  base-directory: $APP_DIR
-  name: snyk-scan-results
+    - "**/*snyk-*.json"
+    - "**/*snyk-*.html"
 
 reports:
   snyk-reports:
     files:
-      - "snyk-opensource-report.json"
-      - "snyk-code-report.json"
-    base-directory: $APP_DIR
+      - "**/*snyk-*.json"
